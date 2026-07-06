@@ -58,6 +58,7 @@ extern String sensorMsg;
 
 //Just a heartbeat for the watchdog...
 extern bool heartBeat;
+extern bool mqttEnabledRuntime;
 
 //Light sensor
 extern Adafruit_TSL2591 tsl;

@@ -9,7 +9,43 @@ This is the code for my morphing clock project. See [the main Readme file](../) 
 This requires PlatformIO (and if you are not already using it, do yourself a favor and learn - I have waited way too long before moving to PlatformIO, and I truly regret not doing that sooner! :) ).
 
 You will need some external components in order for all the features to work:
-* The temperature/humidity display requires an external MQTT server, and a sensor pushing the data to that MQTT server
-* OTA updates require a web server for serving the firmware, and an MQTT server for triggering the updates
+* Weather display uses AccuWeather API credentials.
+* Temperature/humidity/message display uses MQTT only when MQTT is enabled in runtime configuration.
+* OTA updates need a web server that serves firmware binaries. OTA trigger is handled via MQTT update topic when MQTT is enabled.
 
-Also, you will need to create your own versions of the creds\_\*.h files. I cannot share my versions (for obvious reasons :) ), but I did create some creds\_\*.h.sample files to show you what the contents should look like.
+Also, create your own credentials headers from the sample files in include.
+
+## Runtime Configuration Portal
+
+WiFi and MQTT settings are now configured at runtime through the built-in captive portal.
+
+Configuration behavior:
+* On first boot (or failed WiFi connect), the device starts AP mode and opens the config portal.
+* You can re-open the portal at any time by long-pressing the configured button for about 3 seconds.
+* Saved settings are persisted in NVS (Preferences) and used after reboot.
+
+Portal fields:
+* WiFi mode and credentials (STA/AP), provided by WiFiConfigManager.
+* MQTT enabled or disabled.
+* MQTT server, port, client ID, username, password.
+* MQTT message topic to listen for.
+
+When MQTT is disabled:
+* Clock, time sync, and weather features continue to run.
+* No MQTT subscriptions are made.
+* OTA trigger via MQTT is unavailable.
+
+## Credentials Files
+
+The runtime portal is the primary configuration path. The following header values are used as first-boot defaults and fallback values:
+* include/creds_mqtt.h
+
+For safe setup in a new clone:
+* Copy include/creds_mqtt.h.sample to include/creds_mqtt.h and set placeholder defaults.
+* Copy include/client.crt.h.sample to include/client.crt.h only if using MQTT TLS.
+* Copy include/client.key.h.sample to include/client.key.h only if using MQTT TLS.
+* Copy include/server_mqtt.crt.h.sample to include/server_mqtt.crt.h only if using MQTT TLS.
+
+Notes:
+* MQTT TLS certificates are only required when MQTT_USE_SSL is enabled in include/config.h.
+* After first successful portal save, changing include/creds_mqtt.h values does not overwrite saved runtime values unless NVS is cleared.

@@ -23,6 +23,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "rgb_display.h"
 #include "mqtt.h"
 #include "creds_mqtt.h"
+#include "runtime_config.h"
+#include "wifi_portal.h"
 #include "clock.h"
 #include "weather.h"
 #include "buzzer.h"
@@ -49,15 +51,19 @@ void setup(){
   displayTest(300);
   
   logStatusMessage("WiFi...");
-  Serial.print("Connecting to ");
-  Serial.println(WIFI_SSID);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
+  runtimeConfigLoad();
+  const RuntimeConfig& cfg = runtimeConfigGet();
+  mqttEnabledRuntime = cfg.mqttEnabled;
+  wifiPortalBegin();
+  unsigned long wifiWaitStart = millis();
+  while (!wifiPortalIsConnected() && millis() - wifiWaitStart < 15000) {
+    delay(250);
   }
-  Serial.println("");
-  Serial.println("WiFi connected.");
+  if (wifiPortalIsConnected()) {
+    Serial.println("WiFi connected.");
+  } else {
+    Serial.println("WiFi not connected yet, continuing startup.");
+  }
   logStatusMessage("WiFi ok");
 
   logStatusMessage("time");
@@ -79,9 +85,13 @@ logStatusMessage("MQTT");
  wifiClient.setPrivateKey(client_key_str);   
 #endif
 
-client.setServer( MQTT_SERVER, MQTT_PORT );
 client.setCallback(mqtt_callback);
-reconnect();
+mqtt_configureServer(cfg.mqttServer, cfg.mqttPort);
+mqtt_setCredentials(cfg.mqttClientId, cfg.mqttUsername, cfg.mqttPassword);
+mqtt_setMessageTopic(cfg.mqttMessageTopic);
+if (mqttEnabledRuntime) {
+  reconnectIfNeeded();
+}
 lastStatusSend = 0;
 logStatusMessage("MQTT ok");
   //logStatusMessage("TSL...");
@@ -104,16 +114,15 @@ logStatusMessage("MQTT ok");
 
 uint8_t wheelval = 0;
 void loop() {
-  if (WiFi.status() != WL_CONNECTED) {
-    logStatusMessage("WiFi x");
-    WiFi.reconnect();
-  }
+  wifiPortalLoop();
 
-  if ( !client.connected() ) {
-    //logStatusMessage("MQTT lost");
-    //reconnect();
+  if (mqttEnabledRuntime) {
+    reconnectIfNeeded();
+    client.loop();
+  } else {
+    sensorDead = true;
+    newSensorData = false;
   }
-  client.loop();
 
   // Periodically refresh NTP time
   if (millis() - lastNTPUpdate > 1000*NTP_REFRESH_INTERVAL_SEC) {
@@ -129,10 +138,6 @@ void loop() {
     getAccuWeatherData();
     displayWeatherData();
     lastWeatherUpdate = millis();
-  }
-
-  if (digitalRead(BUTTON1_PIN) == LOW) {
-    logStatusMessage("Yess");
   }
 
   //Do we need to clear the status message from the screen?

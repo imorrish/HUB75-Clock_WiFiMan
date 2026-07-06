@@ -41,6 +41,7 @@ bool sensorDead = true;
 
 //Heartbeat marker
 bool heartBeat = true;
+bool mqttEnabledRuntime = true;
 
 //Log message persistence
 //Is a log message currently displayed?

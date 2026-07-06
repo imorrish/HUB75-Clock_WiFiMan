@@ -1,6 +1,17 @@
 
 This directory is intended for project header files.
 
+Project-specific note:
+WiFi and MQTT settings are now configured primarily at runtime through the captive portal
+and stored in NVS (Preferences). Header credentials in this folder are used as fallback/
+first-boot defaults and for compile-time constants.
+
+Recommended setup:
+* Copy creds_mqtt.h.sample to creds_mqtt.h.
+* Copy client.crt.h.sample to client.crt.h when using MQTT TLS.
+* Copy client.key.h.sample to client.key.h when using MQTT TLS.
+* Copy server_mqtt.crt.h.sample to server_mqtt.crt.h when using MQTT TLS.
+
 A header file is a file containing C declarations and macro definitions
 to be shared between several project source files. You request the use of a
 header file in your project source file (C, C++, etc) located in `src` folder
