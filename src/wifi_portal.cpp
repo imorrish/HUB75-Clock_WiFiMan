@@ -132,3 +132,7 @@ void wifiPortalLoop() {
 bool wifiPortalIsConnected() {
   return WiFi.status() == WL_CONNECTED;
 }
+
+bool wifiPortalIsActive() {
+  return g_wifiManager.isPortalRunning();
+}

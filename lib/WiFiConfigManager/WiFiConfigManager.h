@@ -20,6 +20,7 @@ public:
   void beginAndRunInBackground(int core = 0);
   void clearAllCredentials();
   void startConfigPortalBlocking();
+  bool isPortalRunning() const;
 
   void setExtraConfigCallbacks(WiFiConfigExtraHtmlCallback htmlCb, WiFiConfigExtraSaveCallback saveCb);
 
@@ -41,7 +42,7 @@ private:
   const char* _apSsidKey = "ap_ssid";
   const char* _apPassKey = "ap_pass";
 
-  bool _portalRunning = false;
+  volatile bool _portalRunning = false;
   WiFiConfigExtraHtmlCallback _extraHtmlCb = nullptr;
   WiFiConfigExtraSaveCallback _extraSaveCb = nullptr;
 };

@@ -333,34 +333,110 @@ int findRepresentativeHourlyIndex(JsonArray hourly) {
   return 0;
 }
 
+int findNearestHourlyIndex(JsonArray hourly, int targetMinutes) {
+  int bestIdx = 0;
+  int bestDelta = 24 * 60;
+  int idx = 0;
+
+  for (JsonObject h : hourly) {
+    int tm = h["time"] | -1;
+    if (tm < 0) {
+      idx++;
+      continue;
+    }
+
+    int minutes = (tm / 100) * 60 + (tm % 100);
+    int delta = abs(minutes - targetMinutes);
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      bestIdx = idx;
+    }
+    idx++;
+  }
+
+  return bestIdx;
+}
+
 void getWeatherData() {
-  HTTPClient http;
   char url[256];
   char encodedLocation[128];
-  DynamicJsonDocument doc(24576);
+  DynamicJsonDocument doc(16384);
+  bool parsed = false;
+
+  DynamicJsonDocument filterDoc(1024);
+  JsonObject filterRoot = filterDoc.to<JsonObject>();
+  filterRoot["weather"][0]["mintempC"] = true;
+  filterRoot["weather"][0]["maxtempC"] = true;
+  filterRoot["weather"][0]["hourly"][0]["time"] = true;
+  filterRoot["weather"][0]["hourly"][0]["weatherCode"] = true;
+  filterRoot["weather"][0]["hourly"][0]["windspeedKmph"] = true;
+  filterRoot["weather"][0]["hourly"][0]["winddir16Point"] = true;
+  filterRoot["weather"][1] = filterRoot["weather"][0];
+  filterRoot["weather"][2] = filterRoot["weather"][0];
 
   const RuntimeConfig& cfg = runtimeConfigGet();
-  if (cfg.weatherLocation[0] == '\0') {
+  String location = String(cfg.weatherLocation);
+  location.trim();
+  if (location.length() == 0 && strlen(WEATHER_LOCATION_DEFAULT) > 0) {
+    location = WEATHER_LOCATION_DEFAULT;
+    location.trim();
+  }
+
+  if (location.length() == 0) {
     snprintf(url, sizeof(url), "https://wttr.in/?format=j1");
   } else {
-    urlEncodeInPlace(encodedLocation, sizeof(encodedLocation), cfg.weatherLocation);
+    urlEncodeInPlace(encodedLocation, sizeof(encodedLocation), location.c_str());
     snprintf(url, sizeof(url), "https://wttr.in/%s?format=j1", encodedLocation);
   }
 
-  http.begin(url);
-  int httpCode = http.GET();
-  if (httpCode <= 0) {
-    logStatusMessage("Wea x");
+  for (int attempt = 0; attempt < 3 && !parsed; ++attempt) {
+    HTTPClient http;
+    const char* reqUrl = url;
+    if (attempt == 1) {
+      reqUrl = "https://wttr.in/?format=j1";
+    } else if (attempt == 2) {
+      reqUrl = "https://wttr.is/?format=j1";
+    }
+
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setUserAgent("HUB75-Clock/1.0");
+    http.addHeader("Accept", "application/json");
+    http.setTimeout(20000);
+    http.useHTTP10(true);
+    http.begin(reqUrl);
+
+    int httpCode = http.GET();
+    if (httpCode <= 0) {
+      Serial.printf("wttr HTTP transport error attempt=%d code=%d\n", attempt, httpCode);
+      http.end();
+      continue;
+    }
+
+    if (httpCode != HTTP_CODE_OK) {
+      Serial.printf("wttr HTTP code=%d attempt=%d\n", httpCode, attempt);
+      http.end();
+      continue;
+    }
+
+    doc.clear();
+    DeserializationError error = deserializeJson(
+      doc,
+      http.getStream(),
+      DeserializationOption::Filter(filterDoc)
+    );
     http.end();
-    return;
-  }
 
-  DeserializationError error = deserializeJson(doc, http.getStream());
-  http.end();
+    if (!error) {
+      parsed = true;
+      break;
+    }
 
-  if (error) {
     Serial.print(F("deserialization failed: "));
     Serial.println(error.f_str());
+    Serial.printf("wttr stream parse failed attempt=%d\n", attempt);
+  }
+
+  if (!parsed) {
     logStatusMessage("Wea x");
     return;
   }
@@ -386,6 +462,17 @@ void getWeatherData() {
     }
 
     int repIdx = findRepresentativeHourlyIndex(hourly);
+    int selectedTime = -1;
+    if (i == 0) {
+      int targetMinutes = 12 * 60;
+      if (getLocalTime(&timeinfo)) {
+        targetMinutes = (timeinfo.tm_hour * 60) + timeinfo.tm_min;
+      }
+      repIdx = findNearestHourlyIndex(hourly, targetMinutes);
+      selectedTime = hourly[repIdx]["time"] | -1;
+      Serial.printf("Weather dbg: url=%s selected_hourly_time=%d\n", url, selectedTime);
+    }
+
     JsonObject rep = hourly[repIdx];
     int weatherCode = rep["weatherCode"] | 113;
     forecast5Days[i] = wttrWeatherCodeMapping(weatherCode);

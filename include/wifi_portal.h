@@ -6,5 +6,6 @@
 void wifiPortalBegin();
 void wifiPortalLoop();
 bool wifiPortalIsConnected();
+bool wifiPortalIsActive();
 
 #endif

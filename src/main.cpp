@@ -114,7 +114,31 @@ logStatusMessage("MQTT ok");
 
 uint8_t wheelval = 0;
 void loop() {
+  static bool portalBannerShown = false;
+  static bool prevShowConfigReq = false;
+
   wifiPortalLoop();
+
+  const bool showConfigReq = wifiPortalIsActive() && (WiFi.getMode() & WIFI_AP) && !wifiPortalIsConnected();
+  if (showConfigReq) {
+    if (!portalBannerShown) {
+      sensorMsg = "config req";
+      sensorDead = false;
+      newSensorData = true;
+      portalBannerShown = true;
+    }
+  } else {
+    portalBannerShown = false;
+
+    if (prevShowConfigReq) {
+      if (millis() - lastSensorRead > 1000 * SENSOR_DEAD_INTERVAL_SEC) {
+        sensorDead = true;
+      }
+      newSensorData = true;
+    }
+  }
+
+  prevShowConfigReq = showConfigReq;
 
   if (mqttEnabledRuntime) {
     reconnectIfNeeded();

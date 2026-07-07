@@ -62,6 +62,10 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
 
 WiFiConfigManager::WiFiConfigManager() {}
 
+bool WiFiConfigManager::isPortalRunning() const {
+  return _portalRunning;
+}
+
 void WiFiConfigManager::setExtraConfigCallbacks(WiFiConfigExtraHtmlCallback htmlCb, WiFiConfigExtraSaveCallback saveCb) {
   _extraHtmlCb = htmlCb;
   _extraSaveCb = saveCb;
@@ -78,15 +82,31 @@ void WiFiConfigManager::taskRunner(void* parameter) {
 
 void WiFiConfigManager::portalLoop() {
   int savedMode = _preferences.getInt(_modeKey, -1);
+  String storedStaSsid = _preferences.getString(_staSsidKey, "");
+  String storedStaPass = _preferences.getString(_staPassKey, "");
+  storedStaSsid.trim();
+
+  Serial.printf("WiFiCfg NVS: mode=%d sta_ssid_len=%u sta_pass_len=%u\n",
+                savedMode,
+                static_cast<unsigned>(storedStaSsid.length()),
+                static_cast<unsigned>(storedStaPass.length()));
 
   if (savedMode == MODE_STA) {
-    String ssid = _preferences.getString(_staSsidKey, "");
+    String ssid = storedStaSsid;
+    String pass = storedStaPass;
     if (ssid.length() > 0) {
-      WiFi.begin(ssid.c_str(), _preferences.getString(_staPassKey, "").c_str());
+      Serial.printf("WiFiCfg STA connect: ssid='%s' pass_len=%u\n",
+                    ssid.c_str(),
+                    static_cast<unsigned>(pass.length()));
+
+      WiFi.disconnect();
+      WiFi.mode(WIFI_STA);
+      WiFi.begin(ssid.c_str(), pass.c_str());
+
       Serial.print("Station Mode. Connecting to: ");
       Serial.println(ssid);
       int retries = 0;
-      while (WiFi.status() != WL_CONNECTED && retries < 20) {
+      while (WiFi.status() != WL_CONNECTED && retries < 40) {
         delay(500);
         Serial.print(".");
         retries++;
@@ -96,12 +116,26 @@ void WiFiConfigManager::portalLoop() {
         Serial.print("IP Address: ");
         Serial.println(WiFi.localIP());
       } else {
+        Serial.printf("\nWiFi connect failed, status=%d\n", static_cast<int>(WiFi.status()));
+        if (WiFi.status() == WL_NO_SSID_AVAIL) {
+          Serial.println("WiFi status indicates SSID not found by ESP32.");
+          int networks = WiFi.scanNetworks(false, true);
+          Serial.printf("Visible APs: %d\n", networks);
+          for (int i = 0; i < networks; ++i) {
+            Serial.printf("  [%d] SSID='%s' RSSI=%d Ch=%d\n",
+                          i,
+                          WiFi.SSID(i).c_str(),
+                          WiFi.RSSI(i),
+                          WiFi.channel(i));
+          }
+          Serial.println("Check that target SSID is 2.4GHz and visible to ESP32.");
+        }
         Serial.println("\nFailed to connect. Starting configuration portal.");
-        startConfigPortal("ESP32-Setup");
+        startConfigPortal("HUB75-Clock");
       }
     } else {
       Serial.println("Station Mode selected but no credentials found. Starting portal.");
-      startConfigPortal("ESP32-Setup");
+      startConfigPortal("HUB75-Clock");
     }
   } else if (savedMode == MODE_AP) {
     String ap_ssid = _preferences.getString(_apSsidKey, "ESP32-AP");
@@ -113,7 +147,7 @@ void WiFiConfigManager::portalLoop() {
     Serial.println(WiFi.softAPIP());
   } else {
     Serial.println("No configuration found. Starting portal.");
-    startConfigPortal("ESP32-Setup");
+    startConfigPortal("HUB75-Clock");
   }
 
   for (;;) {
@@ -132,12 +166,23 @@ void WiFiConfigManager::handleSave() {
   if (mode == MODE_STA) {
     String sta_ssid = _server->arg("sta_ssid");
     String sta_pass = _server->arg("sta_pass");
+    sta_ssid.trim();
     _preferences.putString(_staSsidKey, sta_ssid);
     _preferences.putString(_staPassKey, sta_pass);
     Serial.println("Saving Station configuration.");
+    Serial.printf("WiFiCfg save STA: ssid='%s' pass_len=%u\n",
+                  sta_ssid.c_str(),
+                  static_cast<unsigned>(sta_pass.length()));
+
+    String verifySsid = _preferences.getString(_staSsidKey, "");
+    String verifyPass = _preferences.getString(_staPassKey, "");
+    Serial.printf("WiFiCfg verify STA: ssid='%s' pass_len=%u\n",
+                  verifySsid.c_str(),
+                  static_cast<unsigned>(verifyPass.length()));
   } else if (mode == MODE_AP) {
     String ap_ssid = _server->arg("ap_ssid");
     String ap_pass = _server->arg("ap_pass");
+    ap_ssid.trim();
     _preferences.putString(_apSsidKey, ap_ssid);
     _preferences.putString(_apPassKey, ap_pass);
     Serial.println("Saving Access Point configuration.");
@@ -149,6 +194,7 @@ void WiFiConfigManager::handleSave() {
 
   String html = "<html><body><h1>Configuration Saved!</h1><p>The ESP32 will restart to apply the changes.</p></body></html>";
   _server->send(200, "text/html", html);
+  _portalRunning = false;
   delay(3000);
   ESP.restart();
 }
@@ -162,7 +208,18 @@ void WiFiConfigManager::startConfigPortal(const char* apSsid) {
   _portalRunning = true;
   _server = new WebServer(80);
   _dnsServer = new DNSServer();
-  WiFi.softAP(apSsid);
+
+  // Always force AP mode for the config portal so STA reconnect attempts
+  // cannot tear down the portal before the user connects.
+  WiFi.disconnect();
+  WiFi.mode(WIFI_AP);
+
+  if (!WiFi.softAP(apSsid)) {
+    Serial.println("Failed to start config AP.");
+    _portalRunning = false;
+    return;
+  }
+
   IPAddress apIP = WiFi.softAPIP();
   Serial.print("AP IP address for config: ");
   Serial.println(apIP);
@@ -189,11 +246,13 @@ void WiFiConfigManager::startConfigPortalBlocking() {
   WiFi.disconnect();
   WiFi.mode(WIFI_AP);
 
-  startConfigPortal("ESP32-Reconfig");
+  startConfigPortal("HUB75-Clock");
 
   while (true) {
     _dnsServer->processNextRequest();
     _server->handleClient();
     vTaskDelay(10);
   }
+
+  _portalRunning = false;
 }
