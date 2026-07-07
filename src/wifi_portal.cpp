@@ -35,6 +35,9 @@ String extraConfigHtml() {
   html += "<input type=\"password\" id=\"mqtt_password\" name=\"mqtt_password\" value=\"" + String(cfg.mqttPassword) + "\">";
   html += "<label for=\"mqtt_message_topic\">Message Topic To Listen</label>";
   html += "<input type=\"text\" id=\"mqtt_message_topic\" name=\"mqtt_message_topic\" value=\"" + String(cfg.mqttMessageTopic) + "\">";
+  html += "<h3>Weather Settings</h3>";
+  html += "<label for=\"weather_location\">wttr.in Location (optional)</label>";
+  html += "<input type=\"text\" id=\"weather_location\" name=\"weather_location\" placeholder=\"Leave blank for auto location\" value=\"" + String(cfg.weatherLocation) + "\">";
   html += "</div>";
   return html;
 }
@@ -81,6 +84,13 @@ void saveExtraConfig(WebServer* server) {
     val.trim();
     strncpy(cfg.mqttMessageTopic, val.c_str(), sizeof(cfg.mqttMessageTopic) - 1);
     cfg.mqttMessageTopic[sizeof(cfg.mqttMessageTopic) - 1] = '\0';
+  }
+
+  if (server->hasArg("weather_location")) {
+    String val = server->arg("weather_location");
+    val.trim();
+    strncpy(cfg.weatherLocation, val.c_str(), sizeof(cfg.weatherLocation) - 1);
+    cfg.weatherLocation[sizeof(cfg.weatherLocation) - 1] = '\0';
   }
 
   runtimeConfigSave(cfg);

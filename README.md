@@ -9,7 +9,7 @@ This is the code for my morphing clock project. See [the main Readme file](../) 
 This requires PlatformIO (and if you are not already using it, do yourself a favor and learn - I have waited way too long before moving to PlatformIO, and I truly regret not doing that sooner! :) ).
 
 You will need some external components in order for all the features to work:
-* Weather display uses AccuWeather API credentials.
+* Weather display uses wttr.in JSON REST endpoint.
 * Temperature/humidity/message display uses MQTT only when MQTT is enabled in runtime configuration.
 * OTA updates need a web server that serves firmware binaries. OTA trigger is handled via MQTT update topic when MQTT is enabled.
 
@@ -17,7 +17,7 @@ Also, create your own credentials headers from the sample files in include.
 
 ## Runtime Configuration Portal
 
-WiFi and MQTT settings are now configured at runtime through the built-in captive portal.
+WiFi, MQTT, and weather location settings are now configured at runtime through the built-in captive portal.
 
 Configuration behavior:
 * On first boot (or failed WiFi connect), the device starts AP mode and opens the config portal.
@@ -29,6 +29,11 @@ Portal fields:
 * MQTT enabled or disabled.
 * MQTT server, port, client ID, username, password.
 * MQTT message topic to listen for.
+* wttr.in location (optional, leave blank so wttr guesses location).
+
+Weather behavior:
+* Forecast now uses a 3-day horizon from wttr JSON.
+* The display shows today weather icon, next two-day forecast icons, today temperature range, and today wind.
 
 When MQTT is disabled:
 * Clock, time sync, and weather features continue to run.
@@ -39,6 +44,7 @@ When MQTT is disabled:
 
 The runtime portal is the primary configuration path. The following header values are used as first-boot defaults and fallback values:
 * include/creds_mqtt.h
+* include/creds_accuweather.h (contains WEATHER_LOCATION_DEFAULT; file name retained for compatibility)
 
 For safe setup in a new clone:
 * Copy include/creds_mqtt.h.sample to include/creds_mqtt.h and set placeholder defaults.

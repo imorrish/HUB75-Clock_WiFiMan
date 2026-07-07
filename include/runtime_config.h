@@ -11,6 +11,7 @@ struct RuntimeConfig {
   char mqttUsername[64];
   char mqttPassword[64];
   char mqttMessageTopic[128];
+  char weatherLocation[64];
 };
 
 bool runtimeConfigLoad();

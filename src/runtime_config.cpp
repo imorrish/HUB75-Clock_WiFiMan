@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "creds_mqtt.h"
+#include "creds_accuweather.h"
 
 namespace {
 constexpr const char* kPrefsNs = "clockcfg";
@@ -17,6 +18,7 @@ RuntimeConfig g_runtimeConfig = {
   MQTT_USERNAME,
   MQTT_PASSWORD,
   MQTT_MESSAGE_SENSOR_TOPIC,
+  WEATHER_LOCATION_DEFAULT,
 };
 
 void copyBounded(char* dest, size_t destSize, const char* src) {
@@ -41,6 +43,7 @@ void applyDefaults(RuntimeConfig* config) {
   copyBounded(config->mqttUsername, sizeof(config->mqttUsername), MQTT_USERNAME);
   copyBounded(config->mqttPassword, sizeof(config->mqttPassword), MQTT_PASSWORD);
   copyBounded(config->mqttMessageTopic, sizeof(config->mqttMessageTopic), MQTT_MESSAGE_SENSOR_TOPIC);
+  copyBounded(config->weatherLocation, sizeof(config->weatherLocation), WEATHER_LOCATION_DEFAULT);
 }
 
 void sanitize(RuntimeConfig* config) {
@@ -58,6 +61,10 @@ void sanitize(RuntimeConfig* config) {
 
   if (config->mqttClientId[0] == '\0') {
     copyBounded(config->mqttClientId, sizeof(config->mqttClientId), MQTT_CLIENT_ID);
+  }
+
+  if (config->weatherLocation[0] == '\0') {
+    copyBounded(config->weatherLocation, sizeof(config->weatherLocation), WEATHER_LOCATION_DEFAULT);
   }
 }
 }
@@ -79,6 +86,7 @@ bool runtimeConfigSave(const RuntimeConfig& config) {
   prefs.putString("mUser", tmp.mqttUsername);
   prefs.putString("mPass", tmp.mqttPassword);
   prefs.putString("mMsgTop", tmp.mqttMessageTopic);
+  prefs.putString("wLoc", tmp.weatherLocation);
   prefs.end();
 
   g_runtimeConfig = tmp;
@@ -108,6 +116,7 @@ bool runtimeConfigLoad() {
   copyBounded(loaded.mqttUsername, sizeof(loaded.mqttUsername), prefs.getString("mUser", MQTT_USERNAME).c_str());
   copyBounded(loaded.mqttPassword, sizeof(loaded.mqttPassword), prefs.getString("mPass", MQTT_PASSWORD).c_str());
   copyBounded(loaded.mqttMessageTopic, sizeof(loaded.mqttMessageTopic), prefs.getString("mMsgTop", MQTT_MESSAGE_SENSOR_TOPIC).c_str());
+  copyBounded(loaded.weatherLocation, sizeof(loaded.weatherLocation), prefs.getString("wLoc", WEATHER_LOCATION_DEFAULT).c_str());
 
   prefs.end();
 

@@ -73,7 +73,7 @@ void setup(){
   logStatusMessage("NTP ok");
 
   logStatusMessage("weather");
-  getAccuWeatherData();
+  getWeatherData();
   lastWeatherUpdate = millis();
   logStatusMessage("W ok");
 
@@ -135,7 +135,7 @@ void loop() {
   // Periodically refresh weather forecast
   if (millis() - lastWeatherUpdate > 1000 * WEATHER_REFRESH_INTERVAL_SEC) {
     //logStatusMessage("Weather refresh");
-    getAccuWeatherData();
+    getWeatherData();
     displayWeatherData();
     lastWeatherUpdate = millis();
   }

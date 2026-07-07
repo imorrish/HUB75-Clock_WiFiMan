@@ -2,7 +2,7 @@
 This directory is intended for project header files.
 
 Project-specific note:
-WiFi and MQTT settings are now configured primarily at runtime through the captive portal
+WiFi, MQTT, and weather location settings are now configured primarily at runtime through the captive portal
 and stored in NVS (Preferences). Header credentials in this folder are used as fallback/
 first-boot defaults and for compile-time constants.
 

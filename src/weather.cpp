@@ -1,14 +1,19 @@
 #include "weather.h"
 #include "common.h"
 #include "creds_accuweather.h"
+#include "runtime_config.h"
 
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <ctype.h>
+#include <string.h>
 //#include <Fonts/FreeSerifBold12pt7b.h>
 
 uint8_t forecast5Days[5] = {0,0,0,0,0};
 int8_t minTempToday = 0;
 int8_t maxTempToday = 0;
+int16_t windTodayKmph = 0;
+char windTodayDir[4] = "-";
 
 
 //Source: http://www.newdesignfile.com/post_pixelated-graphic-arts_325919/
@@ -128,6 +133,17 @@ uint32_t static heart_8x8[] = {
   0x000000, 0x000000, 0x000000, 0x000000, 0x000000, 0x000000, 0x000000, 0x000000
 };
 
+uint32_t static wind_8x8[] = {
+  0x000000, 0x000000, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x000000, 0x000000, 0x000000,
+  0x000000, 0x00FFAA, 0x000000, 0x000000, 0x000000, 0x00FFAA, 0x000000, 0x000000,
+  0x00FFAA, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x000000,
+  0x000000, 0x00FFAA, 0x000000, 0x000000, 0x000000, 0x00FFAA, 0x000000, 0x000000,
+  0x000000, 0x000000, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x000000, 0x000000, 0x000000,
+  0x000000, 0x000000, 0x000000, 0x00FFAA, 0x000000, 0x000000, 0x000000, 0x000000,
+  0x000000, 0x000000, 0x00FFAA, 0x00FFAA, 0x00FFAA, 0x000000, 0x000000, 0x000000,
+  0x000000, 0x00FFAA, 0x000000, 0x000000, 0x000000, 0x00FFAA, 0x000000, 0x000000,
+};
+
 // Get color565 directly from 24-bit RGB value
 // TODO - replace arrays with color565 values!
 uint16_t color565(uint32_t rgb) {
@@ -188,8 +204,22 @@ void displayTodaysTempRange() {
   dma_display->fillRect(TEMPRANGE_X + 44, TEMPRANGE_Y, 2, 2, TEMPRANGE_COLOR);
 }
 
+void displayTodayWind() {
+  constexpr int windX = WEATHER_FORECAST_X;
+  constexpr int windY = WEATHER_FORECAST_Y + 9;
+  constexpr int windW = PANEL_WIDTH - windX;
+
+  dma_display->fillRect(windX, windY, windW, 8, 0);
+  drawBitmap(windX, windY, 8, 8, wind_8x8);
+  dma_display->setTextSize(1);
+  dma_display->setTextWrap(false);
+  dma_display->setTextColor(TEMPRANGE_COLOR);
+  dma_display->setCursor(windX + 9, windY);
+  dma_display->printf("%s%2dk", windTodayDir, windTodayKmph);
+}
+
 void displayWeatherForecast() {
-  for (int i=1; i<5; i++) {  //skip day 0, since we are already displaying it somewhere else using displayTodaysWeather()
+  for (int i=1; i<3; i++) {  // 3-day forecast: today + next two days
     drawWeatherIcon(WEATHER_FORECAST_X + 9*(i-1), WEATHER_FORECAST_Y, 8, 8, forecast5Days[i], false);
   }
 }
@@ -198,6 +228,7 @@ void displayWeatherData() {
   displayTodaysWeather();
   displayTodaysTempRange();
   displayWeatherForecast();
+  displayTodayWind();
 }
 
 //Source: https://github.com/witnessmenow/LED-Matrix-Display-Examples/blob/master/LED-Matrix-Mario-Display/LED-Matrix-Mario-Display.ino
@@ -237,86 +268,138 @@ void drawHeartBeat() {
   }
 }
 
-// Return a mapping from the Accuweather icons to the
-// internal icons: 
+// Return a mapping from wttr weather codes to the internal icons:
 // 0 - sun
 // 1 - clouds
 // 2 - showers
 // 3 - rain
 // 4 - storm
 // 5 - snow
-// Based on https://apidev.accuweather.com/developers/weatherIcons
-int accuWeatherIconMapping(int icon) {
-  if (icon <= 5)  return 0;
-  if (icon <= 11) return 1;
-  if (icon <= 14) return 2;
-  if (icon <= 17) return 4;
-  if (icon == 18) return 3;
-  if (icon <= 29) return 5;
-  if (icon == 30) return 0;
-  if (icon <= 32) return 2;
+int wttrWeatherCodeMapping(int code) {
+  if (code == 113) return 0;
+  if (code == 116 || code == 119 || code == 122 || code == 143 || code == 248 || code == 260) return 1;
+  if (code == 176 || code == 263 || code == 266 || code == 293 || code == 296 || code == 299 || code == 302 || code == 305 || code == 308) return 2;
+  if (code == 281 || code == 284 || code == 311 || code == 314 || code == 317 || code == 320 || code == 353 || code == 356 || code == 359) return 3;
+  if (code == 200 || code == 386 || code == 389 || code == 392 || code == 395) return 4;
+  if (code == 179 || code == 182 || code == 185 || code == 227 || code == 230 || code == 323 || code == 326 || code == 329 || code == 332 || code == 335 || code == 338 || code == 350 || code == 362 || code == 365 || code == 368 || code == 371 || code == 374 || code == 377) return 5;
   return 0;
 }
 
-void getAccuWeatherData() {
+void copyBoundedLocal(char* dest, size_t destSize, const char* src) {
+  if (destSize == 0) {
+    return;
+  }
+  if (src == nullptr) {
+    dest[0] = '\0';
+    return;
+  }
+  strncpy(dest, src, destSize - 1);
+  dest[destSize - 1] = '\0';
+}
+
+void urlEncodeInPlace(char* dst, size_t dstSize, const char* src) {
+  if (dstSize == 0) {
+    return;
+  }
+
+  size_t out = 0;
+  for (size_t i = 0; src[i] != '\0' && out + 1 < dstSize; ++i) {
+    char c = src[i];
+    if (isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '~' || c == ',' ) {
+      dst[out++] = c;
+      continue;
+    }
+
+    if (out + 3 >= dstSize) {
+      break;
+    }
+
+    snprintf(&dst[out], dstSize - out, "%%%02X", static_cast<unsigned char>(c));
+    out += 3;
+  }
+
+  dst[out] = '\0';
+}
+
+int findRepresentativeHourlyIndex(JsonArray hourly) {
+  int idx = 0;
+  for (JsonObject h : hourly) {
+    int tm = h["time"] | -1;
+    if (tm == 1200) {
+      return idx;
+    }
+    idx++;
+  }
+  return 0;
+}
+
+void getWeatherData() {
   HTTPClient http;
   char url[256];
-  DynamicJsonDocument doc(16384); // Might be overkill, since the Accuweather JSONs are about 3-5K in length - but better safe...
+  char encodedLocation[128];
+  DynamicJsonDocument doc(24576);
 
-  StaticJsonDocument<300> filter;
-  filter["DailyForecasts"][0]["Date"] = true;
-  filter["DailyForecasts"][0]["Temperature"]["Minimum"]["Value"] = true;
-  filter["DailyForecasts"][0]["Temperature"]["Maximum"]["Value"] = true;
-  filter["DailyForecasts"][0]["Day"]["Icon"] = true;
-
-  /* Filter should look like this:
-  {
-	"DailyForecasts": [
-		"Date": True,
-		"Temperature": {
-			"Minimum": {
-				"Value": True
-			},
-      "Maximum": {
-        "Value": True
-      }
-		},
-	"Day": {
-		"Icon": true
-	}
-	]
-  } */
-
-  snprintf( url, 256, "http://dataservice.accuweather.com/forecasts/v1/daily/5day/%s?apikey=%s&metric=true", 
-      ACCUWEATHER_CITY_CODE, ACCUWEATHER_API_KEY);
+  const RuntimeConfig& cfg = runtimeConfigGet();
+  if (cfg.weatherLocation[0] == '\0') {
+    snprintf(url, sizeof(url), "https://wttr.in/?format=j1");
+  } else {
+    urlEncodeInPlace(encodedLocation, sizeof(encodedLocation), cfg.weatherLocation);
+    snprintf(url, sizeof(url), "https://wttr.in/%s?format=j1", encodedLocation);
+  }
 
   http.begin(url);
-  http.GET(); //TODO - check status code!
+  int httpCode = http.GET();
+  if (httpCode <= 0) {
+    logStatusMessage("Wea x");
+    http.end();
+    return;
+  }
 
-  DeserializationError error = deserializeJson( doc, http.getStream(), 
-          DeserializationOption::Filter(filter));
+  DeserializationError error = deserializeJson(doc, http.getStream());
+  http.end();
 
   if (error) {
     Serial.print(F("deserialization failed: "));
     Serial.println(error.f_str());
     logStatusMessage("Wea x");
+    return;
   }
 
-  doc.shrinkToFit();
-
-  //Just in case we need to debug...
-  //serializeJsonPretty(doc, Serial);
-
-  //Populate the variables: 
-  minTempToday = round( double(doc["DailyForecasts"][0]["Temperature"]["Minimum"]["Value"]) );
-  maxTempToday = round( double(doc["DailyForecasts"][0]["Temperature"]["Maximum"]["Value"]) );
-  
-  Serial.println(minTempToday);
-  Serial.println(maxTempToday);
-
-  for (int i=0; i<5; i++) {
-    forecast5Days[i] = accuWeatherIconMapping(doc["DailyForecasts"][i]["Day"]["Icon"]);
+  JsonArray weather = doc["weather"].as<JsonArray>();
+  if (weather.isNull() || weather.size() < 1) {
+    logStatusMessage("Wea x");
+    return;
   }
+
+  minTempToday = weather[0]["mintempC"] | minTempToday;
+  maxTempToday = weather[0]["maxtempC"] | maxTempToday;
+
+  for (int i = 0; i < 5; i++) {
+    forecast5Days[i] = 0;
+  }
+
+  const size_t daysToUse = weather.size() > 3 ? 3 : weather.size();
+  for (size_t i = 0; i < daysToUse; i++) {
+    JsonArray hourly = weather[i]["hourly"].as<JsonArray>();
+    if (hourly.isNull() || hourly.size() == 0) {
+      continue;
+    }
+
+    int repIdx = findRepresentativeHourlyIndex(hourly);
+    JsonObject rep = hourly[repIdx];
+    int weatherCode = rep["weatherCode"] | 113;
+    forecast5Days[i] = wttrWeatherCodeMapping(weatherCode);
+
+    if (i == 0) {
+      windTodayKmph = rep["windspeedKmph"] | 0;
+      const char* dir = rep["winddir16Point"] | "-";
+      copyBoundedLocal(windTodayDir, sizeof(windTodayDir), dir);
+    }
+  }
+}
+
+void getAccuWeatherData() {
+  getWeatherData();
 }
 
 /* Start of code to get data from openweathermap - based on work by https://github.com/lefty01 

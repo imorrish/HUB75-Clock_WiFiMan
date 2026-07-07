@@ -1,0 +1,9 @@
+#ifndef CREDS_ACCUWEATHER_H
+#define CREDS_ACCUWEATHER_H
+
+// Optional default location for wttr.in requests.
+// Leave blank to let wttr.in guess location based on requester IP.
+// Examples: "Auckland", "-36.85,174.76", "94107"
+#define WEATHER_LOCATION_DEFAULT ""
+
+#endif
