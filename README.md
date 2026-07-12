@@ -2,7 +2,11 @@
 
 ## Info
 
-This is the code for my morphing clock project. See [the main Readme file](../) for features that are already implemented or still work-in-progress.
+This is my version of the awesome morphing clock project. See [original project](https://github.com/bogd/esp32-morphing-clock) for the original features.
+
+Original project has hard coded network and MQTT settings. I have added a a setup access point mode withweb page to configure the SSID and MQTT server settings.
+
+HUB 75 wiring is based on this PCB https://github.com/rorosaurus/esp32-hub75-driver
 
 ## Before You Start
 
@@ -12,8 +16,6 @@ You will need some external components in order for all the features to work:
 * Weather display uses wttr.in JSON REST endpoint.
 * Temperature/humidity/message display uses MQTT only when MQTT is enabled in runtime configuration.
 * OTA updates need a web server that serves firmware binaries. OTA trigger is handled via MQTT update topic when MQTT is enabled.
-
-Also, create your own credentials headers from the sample files in include.
 
 ## Runtime Configuration Portal
 
