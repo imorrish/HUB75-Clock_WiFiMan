@@ -285,6 +285,22 @@ int wttrWeatherCodeMapping(int code) {
   return 0;
 }
 
+uint8_t forecastIconFromTemps(int minC, int maxC, uint8_t baseIcon) {
+  if (maxC <= 1) {
+    return 5; // likely snow/ice conditions
+  }
+  if (maxC <= 7) {
+    return 1; // cold days shown as cloudy
+  }
+  if (maxC >= 26 && minC >= 16) {
+    return 0; // warm and stable -> sunny
+  }
+  if (baseIcon == 4 || baseIcon == 3 || baseIcon == 2) {
+    return 2; // preserve unsettled pattern as showers
+  }
+  return baseIcon;
+}
+
 void copyBoundedLocal(char* dest, size_t destSize, const char* src) {
   if (destSize == 0) {
     return;
@@ -321,42 +337,6 @@ void urlEncodeInPlace(char* dst, size_t dstSize, const char* src) {
   dst[out] = '\0';
 }
 
-int findRepresentativeHourlyIndex(JsonArray hourly) {
-  int idx = 0;
-  for (JsonObject h : hourly) {
-    int tm = h["time"] | -1;
-    if (tm == 1200) {
-      return idx;
-    }
-    idx++;
-  }
-  return 0;
-}
-
-int findNearestHourlyIndex(JsonArray hourly, int targetMinutes) {
-  int bestIdx = 0;
-  int bestDelta = 24 * 60;
-  int idx = 0;
-
-  for (JsonObject h : hourly) {
-    int tm = h["time"] | -1;
-    if (tm < 0) {
-      idx++;
-      continue;
-    }
-
-    int minutes = (tm / 100) * 60 + (tm % 100);
-    int delta = abs(minutes - targetMinutes);
-    if (delta < bestDelta) {
-      bestDelta = delta;
-      bestIdx = idx;
-    }
-    idx++;
-  }
-
-  return bestIdx;
-}
-
 void getWeatherData() {
   char url[256];
   char encodedLocation[128];
@@ -365,14 +345,15 @@ void getWeatherData() {
 
   DynamicJsonDocument filterDoc(1024);
   JsonObject filterRoot = filterDoc.to<JsonObject>();
+  filterRoot["current_condition"][0]["weatherCode"] = true;
+  filterRoot["current_condition"][0]["windspeedKmph"] = true;
+  filterRoot["current_condition"][0]["winddir16Point"] = true;
   filterRoot["weather"][0]["mintempC"] = true;
   filterRoot["weather"][0]["maxtempC"] = true;
-  filterRoot["weather"][0]["hourly"][0]["time"] = true;
-  filterRoot["weather"][0]["hourly"][0]["weatherCode"] = true;
-  filterRoot["weather"][0]["hourly"][0]["windspeedKmph"] = true;
-  filterRoot["weather"][0]["hourly"][0]["winddir16Point"] = true;
-  filterRoot["weather"][1] = filterRoot["weather"][0];
-  filterRoot["weather"][2] = filterRoot["weather"][0];
+  filterRoot["weather"][1]["mintempC"] = true;
+  filterRoot["weather"][1]["maxtempC"] = true;
+  filterRoot["weather"][2]["mintempC"] = true;
+  filterRoot["weather"][2]["maxtempC"] = true;
 
   const RuntimeConfig& cfg = runtimeConfigGet();
   String location = String(cfg.weatherLocation);
@@ -383,19 +364,19 @@ void getWeatherData() {
   }
 
   if (location.length() == 0) {
-    snprintf(url, sizeof(url), "https://wttr.in/?format=j1");
+    snprintf(url, sizeof(url), "https://wttr.in/?format=j2");
   } else {
     urlEncodeInPlace(encodedLocation, sizeof(encodedLocation), location.c_str());
-    snprintf(url, sizeof(url), "https://wttr.in/%s?format=j1", encodedLocation);
+    snprintf(url, sizeof(url), "https://wttr.in/%s?format=j2", encodedLocation);
   }
 
   for (int attempt = 0; attempt < 3 && !parsed; ++attempt) {
     HTTPClient http;
     const char* reqUrl = url;
     if (attempt == 1) {
-      reqUrl = "https://wttr.in/?format=j1";
+      reqUrl = "https://wttr.in/?format=j2";
     } else if (attempt == 2) {
-      reqUrl = "https://wttr.is/?format=j1";
+      reqUrl = "https://wttr.is/?format=j2";
     }
 
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -442,7 +423,8 @@ void getWeatherData() {
   }
 
   JsonArray weather = doc["weather"].as<JsonArray>();
-  if (weather.isNull() || weather.size() < 1) {
+  JsonArray currentCondition = doc["current_condition"].as<JsonArray>();
+  if (weather.isNull() || weather.size() < 1 || currentCondition.isNull() || currentCondition.size() < 1) {
     logStatusMessage("Wea x");
     return;
   }
@@ -454,34 +436,26 @@ void getWeatherData() {
     forecast5Days[i] = 0;
   }
 
+  JsonObject cc = currentCondition[0];
+  int currentWeatherCode = cc["weatherCode"] | 113;
+  uint8_t todayIcon = wttrWeatherCodeMapping(currentWeatherCode);
+  windTodayKmph = cc["windspeedKmph"] | 0;
+  const char* dir = cc["winddir16Point"] | "-";
+  copyBoundedLocal(windTodayDir, sizeof(windTodayDir), dir);
+  Serial.printf("Weather dbg: url=%s mode=j2\n", url);
+
   const size_t daysToUse = weather.size() > 3 ? 3 : weather.size();
   for (size_t i = 0; i < daysToUse; i++) {
-    JsonArray hourly = weather[i]["hourly"].as<JsonArray>();
-    if (hourly.isNull() || hourly.size() == 0) {
+    int dayMinC = weather[i]["mintempC"] | minTempToday;
+    int dayMaxC = weather[i]["maxtempC"] | maxTempToday;
+    if (i == 0) {
+      forecast5Days[i] = todayIcon;
       continue;
     }
 
-    int repIdx = findRepresentativeHourlyIndex(hourly);
-    int selectedTime = -1;
-    if (i == 0) {
-      int targetMinutes = 12 * 60;
-      if (getLocalTime(&timeinfo)) {
-        targetMinutes = (timeinfo.tm_hour * 60) + timeinfo.tm_min;
-      }
-      repIdx = findNearestHourlyIndex(hourly, targetMinutes);
-      selectedTime = hourly[repIdx]["time"] | -1;
-      Serial.printf("Weather dbg: url=%s selected_hourly_time=%d\n", url, selectedTime);
-    }
-
-    JsonObject rep = hourly[repIdx];
-    int weatherCode = rep["weatherCode"] | 113;
-    forecast5Days[i] = wttrWeatherCodeMapping(weatherCode);
-
-    if (i == 0) {
-      windTodayKmph = rep["windspeedKmph"] | 0;
-      const char* dir = rep["winddir16Point"] | "-";
-      copyBoundedLocal(windTodayDir, sizeof(windTodayDir), dir);
-    }
+    // j2 daily objects do not carry weatherCode; derive a best-effort icon from
+    // daily temperature range while keeping today's condition as baseline.
+    forecast5Days[i] = forecastIconFromTemps(dayMinC, dayMaxC, todayIcon);
   }
 }
 
